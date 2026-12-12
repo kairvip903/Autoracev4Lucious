@@ -2,6 +2,11 @@
 
 ## Update Log
 
+### 2026-12-12
+- Chết xong tự chạy lại (chờ hồi sinh đủ máu, tự gỡ trạng thái chết bị kẹt)
+- Bị đẩy ở NPC dịch chuyển lên đền thì bay lại, thử tối đa 6 lần
+- Link Discord: discord.gg/lucioushub
+
 ### 2026-12-11
 - AimPos namecall hook: chiêu/skill tự nhắm vào target khi up V2/V3 (giống main)
 - Banana Cat Hub API: nguồn hop dự phòng khi VPS không có server (FullMoon, Mirage, Dough King, Rip Indra, Raid Castle...)
