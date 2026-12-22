@@ -78,7 +78,7 @@ function cleanSt(s) {
   const done = Array.isArray(s.done) ? s.done.filter(r => RACES.includes(r)).slice(0, 6) : [];
   return { race: str(s.race, 20), ver: str(s.ver, 6), next: str(s.next, 20), gear: num(s.gear, 0, 5, 0), frag: num(s.frag, 0, 1e12, 0), beli: num(s.beli, 0, 1e15, 0),
     lv: num(s.lv, 0, 1e5, 0), sea: num(s.sea, 0, 9, 0), fps: num(s.fps, 0, 999, 0), ping: num(s.ping, 0, 99999, 0), players: num(s.players, 0, 100, 0),
-    phase: str(s.phase, 16), text: str(s.text, 160), note: str(s.note, 160), up: num(s.up, 0, 1e9, 0), done };
+    phase: str(s.phase, 16), text: str(s.text, 160), note: str(s.note, 160), textEn: str(s.textEn, 160), noteEn: str(s.noteEn, 160), up: num(s.up, 0, 1e9, 0), done };
 }
 async function verifyKey(b) {
   const nonce = crypto.randomBytes(16).toString("hex");
@@ -225,6 +225,10 @@ header{display:flex;align-items:center;justify-content:space-between;margin-bott
 .btn:active{background:#1c1c1f}.btn:disabled{opacity:.4;cursor:default}
 .btn.fill{background:var(--ac);color:#000;border-color:var(--ac)}
 .btn.red{color:var(--bad)}
+.hb{display:flex;gap:8px}.lang{min-width:52px;padding:0 12px}
+dialog{margin:auto;width:min(620px,calc(100vw - 24px));max-height:88vh;background:#0c0c0d;color:inherit;border:1px solid var(--line2);border-radius:16px;padding:16px}dialog::backdrop{background:rgba(0,0,0,.75)}
+dialog textarea{width:100%;height:46vh;margin:10px 0 12px;background:#050505;color:#dcdcda;border:1px solid var(--line2);border-radius:11px;padding:12px;font:12.5px/1.6 var(--mono);resize:none;white-space:pre}
+.dg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .login{max-width:400px;margin:12vh auto 0}
 .login h1{font-size:26px;line-height:1.2;margin-bottom:8px}.login p{color:var(--dim);margin-bottom:18px}
 .login input{width:100%;height:50px;border-radius:11px;border:1px solid var(--line2);background:#09090a;padding:0 14px;font-size:16px;margin-bottom:10px}
@@ -270,56 +274,59 @@ h2{font-size:16px;margin-bottom:4px}.hint{font-size:13px;color:var(--dim);margin
 @media(max-width:480px){.rn u{display:none}.sm{width:30px}.grip{width:24px}.no{width:16px}.race{gap:4px}.chk{min-width:48px;padding:0 6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body><div class="wrap">
-<header><div class="brand">Lucious <span>Race V4</span></div><button class="btn" id="out" hidden>Đăng xuất</button></header>
-<form class="login" id="login"><h1>Điều khiển script từ web</h1><p>Nhập đúng key đang dùng trong script. Phải chạy script trước ít nhất một lần.</p>
-<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Key Lucious" aria-label="Key Lucious"><button class="btn fill">Vào</button><div class="err" id="lerr" role="alert"></div></form>
+<header><div class="brand">Lucious <span>Race V4</span></div><div class="hb"><button class="btn lang" id="lang"></button><button class="btn" id="out" hidden></button></div></header>
+<form class="login" id="login"><h1 id="lh"></h1><p id="lp"></p>
+<input id="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Key Lucious" aria-label="Key Lucious"><button class="btn fill" id="lb"></button><div class="err" id="lerr" role="alert"></div></form>
 <main id="app" hidden><div class="accs" id="accs"></div><div id="detail"></div></main></div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt"></h2><div class="hint" id="dh" style="margin:0"></div><textarea id="dx" readonly spellcheck="false" aria-labelledby="dt"></textarea><div class="dg"><button class="btn fill" id="dc"></button><button class="btn" id="dd"></button><button class="btn" id="dq"></button></div></dialog>
 <div class="bar" id="bar" role="status" hidden></div>
 <script>
 "use strict";
-const $=s=>document.querySelector(s),RN={Human:"Human",Mink:"Mink <u>(Thỏ)</u>",Fishman:"Fishman <u>(Cá)</u>",Skypiea:"Skypiea <u>(Thiên thần)</u>",Ghoul:"Ghoul",Cyborg:"Cyborg"};
-const FL=[["UpgradeV3","Tự lên V2, V3"],["PullLever","Tự gạt cần","Lấy Blue Gear rồi gạt cần Temple of Time"],["FinishTrain","Tự luyện tập"],["AutoTrial","Tự vào Trial"],["WinPvP","Tự thắng PvP sau Trial"],["BuyGear","Tự mua Gear"],["AutoGear","Tự lắp Gear"],["StackTrain","Gộp luyện tập với Trial"],["TurnRace","Tự bật tộc V3 / V4"],["AutoRace","Tự đổi tộc theo thứ tự","Quay tộc tốn 3.000 Fragments mỗi lần"],["AutoRaid","Raid khi thiếu Fragments"],["HopTrial","Đổi server khi Trial / gạt cần"],["HopMoon","Đổi server tìm rằm"]];
-const GF=[["Giữ nguyên"],["Tắt hiệu ứng"],["Chỉ còn nhân vật"],["Tắt hình"]],GH=["Không đụng vào đồ hoạ.","Tắt ánh sáng, bóng, hạt, vệt chiêu.","Ẩn cả map và hiệu ứng, chỉ thấy người chơi và quái.","Ngừng vẽ 3D, màn hình trắng hoặc đen. Nhẹ nhất khi treo máy."];
+const $=s=>document.querySelector(s);let lang=(navigator.language||"vi").slice(0,2)==="vi"?"vi":"en";try{lang=localStorage.getItem("lrl")||lang}catch(e){}
+const t=(v,e)=>lang==="en"?e:v,RN=()=>({Human:"Human",Mink:"Mink <u>("+t("Thỏ","Rabbit")+")</u>",Fishman:"Fishman <u>("+t("Cá","Shark")+")</u>",Skypiea:"Skypiea <u>("+t("Thiên thần","Angel")+")</u>",Ghoul:"Ghoul",Cyborg:"Cyborg"});
+const ER={"Thử quá nhiều lần, chờ 1 phút":"Too many tries, wait a minute","Chưa thấy key này. Chạy script bằng key này trước, chờ khoảng 15 giây rồi đăng nhập lại":"This key has not been seen yet. Run the script with it first, wait about 15 seconds, then sign in again","Phiên hết hạn, đăng nhập lại":"Session expired, sign in again","Thao tác quá nhanh":"Too many changes, slow down","Chưa chọn acc":"No account selected"},er=m=>t(m,ER[m]||m);
+const FL=()=>[["UpgradeV3",t("Tự lên V2, V3","Upgrade to V2, V3")],["PullLever",t("Tự gạt cần","Pull the lever"),t("Lấy Blue Gear rồi gạt cần Temple of Time","Gets the Blue Gear, then pulls the Temple of Time lever")],["FinishTrain",t("Tự luyện tập","Finish training")],["AutoTrial",t("Tự vào Trial","Enter Trials")],["WinPvP",t("Tự thắng PvP sau Trial","Win the PvP after Trials")],["BuyGear",t("Tự mua Gear","Buy Gears")],["AutoGear",t("Tự lắp Gear","Equip Gears")],["StackTrain",t("Gộp luyện tập với Trial","Combine training with Trials")],["TurnRace",t("Tự bật tộc V3 / V4","Activate race V3 / V4")],["AutoRace",t("Tự đổi tộc theo thứ tự","Change race in order"),t("Quay tộc tốn 3.000 Fragments mỗi lần","Each reroll costs 3,000 Fragments")],["AutoRaid",t("Raid khi thiếu Fragments","Raid when short of Fragments")],["HopTrial",t("Đổi server khi Trial / gạt cần","Hop servers for Trials / lever")],["HopMoon",t("Đổi server tìm rằm","Hop servers for full moon")]];
+const GF=()=>[t("Giữ nguyên","Unchanged"),t("Tắt hiệu ứng","No effects"),t("Chỉ còn nhân vật","Characters only"),t("Tắt hình","Screen off")],GH=()=>[t("Không đụng vào đồ hoạ.","Graphics are left alone."),t("Tắt ánh sáng, bóng, hạt, vệt chiêu.","Turns off lights, shadows, particles and trails."),t("Ẩn cả map và hiệu ứng, chỉ thấy người chơi và quái.","Hides the map and effects. Only players and enemies stay visible."),t("Ngừng vẽ 3D, màn hình trắng hoặc đen. Nhẹ nhất khi treo máy.","Stops drawing 3D, so the screen goes blank. Lightest option for AFK.")];
 let tok="",A=[],cur=null,all=false,busy=0,timer,poll,dragging=false,last="";
 try{tok=localStorage.getItem("lrc")||""}catch(e){}
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
 const kf=n=>n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e4?(n/1e3).toFixed(1)+"K":String(n||0);
-const ago=s=>s<60?s+" giây":s<3600?Math.floor(s/60)+" phút":s<86400?Math.floor(s/3600)+" giờ":Math.floor(s/86400)+" ngày";
-function bar(t,c){const b=$("#bar");b.hidden=!t;b.textContent=t||"";b.className="bar "+(c||"")}
+const ago=s=>s<60?s+t(" giây","s"):s<3600?Math.floor(s/60)+t(" phút"," min"):s<86400?Math.floor(s/3600)+t(" giờ"," h"):Math.floor(s/86400)+t(" ngày"," d");
+function bar(m,c){const b=$("#bar");b.hidden=!m;b.textContent=m||"";b.className="bar "+(c||"")}
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json","x-tok":tok},body:JSON.stringify(b||{})});const d=await r.json().catch(()=>({}));
- if(r.status===401&&p!=="/login"){leave();throw Error(d.err)}if(!r.ok)throw Error(d.err||"Lỗi "+r.status);return d}
+ if(r.status===401&&p!=="/login"){leave();throw Error(er(d.err))}if(!r.ok)throw Error(d.err?er(d.err):t("Lỗi ","Error ")+r.status);return d}
 function leave(){tok="";try{localStorage.removeItem("lrc")}catch(e){}clearInterval(poll);A=[];cur=null;last="";$("#app").hidden=$("#out").hidden=true;$("#login").hidden=false;bar()}
 async function enter(){$("#login").hidden=true;$("#app").hidden=$("#out").hidden=false;await load();clearInterval(poll);if(tok)poll=setInterval(()=>{if(!document.hidden)load()},3000)}
-async function load(){if(busy||dragging)return;const n=++seq;try{const d=await api("/state");if(n===seq&&!busy&&!dragging)take(d.accts);if($("#bar").classList.contains("bad"))bar()}catch(e){if(tok)bar("Mất kết nối web, đang thử lại","bad")}}
+async function load(){if(busy||dragging)return;const n=++seq;try{const d=await api("/state");if(n===seq&&!busy&&!dragging)take(d.accts);if($("#bar").classList.contains("bad"))bar()}catch(e){if(tok)bar(t("Mất kết nối web, đang thử lại","Connection lost, retrying"),"bad")}}
 let seq=0;
 function take(l){A=l;if(!A.find(a=>a.uid===cur))cur=A[0]?A[0].uid:null;draw()}
-const me=()=>A.find(a=>a.uid===cur),ids=()=>all?A.map(a=>a.uid):[cur];
+const tx=s=>(lang==="en"&&s.textEn)||s.text||"",me=()=>A.find(a=>a.uid===cur),ids=()=>all?A.map(a=>a.uid):[cur];
 function push(patch){const a=me();if(!a)return;const own="role"in patch;for(const u of own?[cur]:ids()){const x=A.find(z=>z.uid===u);Object.assign(x.cfg,patch,patch.flags?{flags:Object.assign({},x.cfg.flags,patch.flags)}:{})}
- busy++;seq++;draw();bar("Đang lưu…");const u=own?[cur]:ids();
- api("/cfg",{uids:u,cfg:patch}).then(d=>{busy--;if(!busy)take(d.accts);bar(u.length>1?"Đã lưu cho "+u.length+" acc":"Đã lưu","ok");clearTimeout(timer);timer=setTimeout(bar,2500)}).catch(e=>{busy--;if(tok){bar("Chưa lưu được: "+e.message,"bad");load()}})}
-function cmd(type,race){busy++;seq++;api("/cmd",{uids:race?[cur]:ids(),type,race}).then(d=>{busy--;take(d.accts);const a=me();bar(a&&!a.on?"Acc đang offline, lệnh hết hạn sau 2 phút":"Đã gửi lệnh, script nhận trong khoảng 8 giây","ok");clearTimeout(timer);timer=setTimeout(bar,3500)}).catch(e=>{busy--;if(tok)bar(e.message,"bad")})}
-const sw=(k,t,h,v)=>`<button class="sw" role="switch" aria-checked="${!!v}" data-f="${k}"><span>${t}${h?`<small>${h}</small>`:""}</span><i></i></button>`;
+ busy++;seq++;draw();bar(t("Đang lưu…","Saving…"));const u=own?[cur]:ids();
+ api("/cfg",{uids:u,cfg:patch}).then(d=>{busy--;if(!busy)take(d.accts);bar(u.length>1?t("Đã lưu cho "+u.length+" acc","Saved for "+u.length+" accounts"):t("Đã lưu","Saved"),"ok");clearTimeout(timer);timer=setTimeout(bar,2500)}).catch(e=>{busy--;if(tok){bar(t("Chưa lưu được: ","Not saved: ")+e.message,"bad");load()}})}
+function cmd(type,race){busy++;seq++;api("/cmd",{uids:race?[cur]:ids(),type,race}).then(d=>{busy--;take(d.accts);const a=me();bar(a&&!a.on?t("Acc đang offline, lệnh hết hạn sau 2 phút","Account is offline, the command expires in 2 minutes"):t("Đã gửi lệnh, script nhận trong khoảng 8 giây","Sent, the script picks it up within about 8 seconds"),"ok");clearTimeout(timer);timer=setTimeout(bar,3500)}).catch(e=>{busy--;if(tok)bar(e.message,"bad")})}
+const sw=(k,x,h,v)=>`<button class="sw" role="switch" aria-checked="${!!v}" data-f="${k}"><span>${x}${h?`<small>${h}</small>`:""}</span><i></i></button>`;
 function draw(){
- $("#accs").innerHTML=A.map(a=>`<button class="acc ${a.on?"on":""} ${a.uid===cur?"sel":""}" data-u="${a.uid}" aria-pressed="${a.uid===cur}"><div class="n"><i class="dot"></i><b>${esc(a.name)}</b><span class="role">${a.cfg.role==="support"?"Phụ":"Chính"}</span></div><div class="s">${a.on?esc((a.st.race||"?")+" "+(a.st.gear||0)+"/5 · "+(a.st.text||"")):"Offline "+ago(a.ago)}</div></button>`).join("");
- const a=me(),D=$("#detail");if(!a){D.innerHTML='<p class="empty">Chưa có acc nào. Chạy script trong game, acc sẽ tự hiện ở đây.</p>';last="";return}
+ $("#accs").innerHTML=A.map(a=>`<button class="acc ${a.on?"on":""} ${a.uid===cur?"sel":""}" data-u="${a.uid}" aria-pressed="${a.uid===cur}"><div class="n"><i class="dot"></i><b>${esc(a.name)}</b><span class="role">${a.cfg.role==="support"?t("Phụ","Support"):t("Chính","Main")}</span></div><div class="s">${a.on?esc((a.st.race||"?")+" "+(a.st.gear||0)+"/5 · "+tx(a.st)):"Offline "+ago(a.ago)}</div></button>`).join("");
+ const a=me(),D=$("#detail");if(!a){D.innerHTML='<p class="empty">'+t("Chưa có acc nào. Chạy script trong game, acc sẽ tự hiện ở đây.","No accounts yet. Run the script in game and they show up here.")+'</p>';last="";return}
  const s=a.st,c=a.cfg,dn=s.done||[],act=document.activeElement,fk=act&&act.closest&&act.closest("#detail")&&(act.dataset.k||act.dataset.f);
- const n=(t,v)=>`<div><small>${t}</small><b>${esc(v)}</b></div>`;let no=0;
- const h=`<div class="cols"><div class="col"><section class="card"><div class="hint">${esc(a.name)} · ${a.on?"đang chạy":"offline "+ago(a.ago)}${a.on&&!a.got?" · đang chờ script nhận cài đặt":""}</div><div class="stat">${esc(c.flags.AutoV4?(s.text||"Chưa có trạng thái"):"Đang dừng")}</div>${s.note?`<div class="hint" style="margin:6px 0 0">${esc(s.note)}</div>`:""}
-<div class="nums">${n("Tộc",s.race||"?")}${n("Gear",(s.gear||0)+"/5")}${n("Fragments",kf(s.frag))}${n("Beli",kf(s.beli))}${n("Level",s.lv||0)}${n("Sea",s.sea||"?")}${n("FPS",s.fps||0)}${n("Ping",(s.ping||0)+"ms")}</div>
-<div class="acts"><button class="btn ${c.flags.AutoV4?"red":"fill"}" data-k="run">${c.flags.AutoV4?"Dừng":"Chạy"}</button><button class="btn" data-c="moon">Tìm server rằm</button><button class="btn" data-c="hop">Đổi server</button><button class="btn" data-c="rejoin">Vào lại game</button></div></section>
-<section class="card"><h2>Thứ tự up V4</h2><div class="hint">Kéo hoặc bấm mũi tên. Làm xong tộc này mới sang tộc kế. Tộc đã up từ trước thì bấm "Xong" để bỏ qua.</div><div id="races">
-${c.order.map((r,i)=>{const off=c.off.includes(r),d=dn.includes(r),now=s.race===r;if(!off)no++;return`<div class="race ${off?"off":""} ${d?"done":now?"now":""}" data-r="${r}"><button class="grip" aria-label="Kéo ${r}" tabindex="-1">≡</button><span class="no">${off?"–":no}</span><span class="rn">${RN[r]}<small>${off?"Không làm":d?"Đã đủ 5/5":now?"Đang làm "+(s.gear||0)+"/5":s.next===r?"Kế tiếp":""}</small></span><button class="chk" data-k="d${r}" data-done="${d?0:1}">${d?"Bỏ":"Xong"}</button><button class="sm" data-k="u${r}" data-mv="-1" aria-label="Đưa ${r} lên" ${i?"":"disabled"}>▲</button><button class="sm" data-k="w${r}" data-mv="1" aria-label="Đưa ${r} xuống" ${i<5?"":"disabled"}>▼</button><button class="tg" role="switch" aria-checked="${!off}" data-k="o${r}" data-off="1" aria-label="Làm tộc ${r}"></button></div>`}).join("")}</div>
-<button class="btn" style="width:100%;margin-top:12px" data-c="race">Đổi ngay sang tộc đầu tiên chưa xong</button></section></div>
-<div class="col"><section class="card">${A.length>1?`<button class="sw" role="switch" aria-checked="${all}" data-k="all"><span>Chỉnh tất cả ${A.length} acc cùng lúc<small>Trừ vai trò chính / phụ và đánh dấu tộc xong</small></span><i></i></button>`:""}<div class="f" style="${A.length>1?"":"border:0"}"><span>Vai trò của ${esc(a.name)}</span></div><div class="seg" style="--c:2"><button data-role="main" aria-pressed="${c.role!=="support"}">Acc chính</button><button data-role="support" aria-pressed="${c.role==="support"}">Acc phụ</button></div><div class="hint" style="margin:0">Acc phụ đi theo server acc chính và nhường thắng PvP. Thứ tự tộc chỉ áp dụng cho acc chính.</div></section>
-<section class="card"><h2>Đồ hoạ</h2><div class="hint">${GH[c.gfx]}</div><div class="seg" style="--c:2">${GF.map((g,i)=>`<button data-g="${i}" aria-pressed="${c.gfx===i}" style="${i>1?"border-top:1px solid var(--line2);":""}${i%2?"":"border-left:0"}">${g[0]}</button>`).join("")}</div>
-<label class="f">Giới hạn FPS<select data-n="fps">${[...new Set([15,20,30,45,60,120,240,c.fps])].sort((x,y)=>x-y).map(v=>`<option ${v===c.fps?"selected":""}>${v}</option>`).join("")}</select></label><label class="f">Chờ trước khi đổi server<select data-n="hopDelay">${[...new Set([0,3,5,10,20,30,60,c.hopDelay])].sort((x,y)=>x-y).map(v=>`<option value="${v}" ${v===c.hopDelay?"selected":""}>${v} giây</option>`).join("")}</select></label></section>
-<section class="card"><h2>Chức năng</h2>${FL.map(f=>sw(f[0],f[1],f[2],c.flags[f[0]])).join("")}</section>${a.on?"":`<button class="btn red" data-k="rm">Xoá acc này khỏi web</button>`}</div></div>`;
+ const n=(l,v)=>`<div><small>${l}</small><b>${esc(v)}</b></div>`;let no=0;
+ const h=`<div class="cols"><div class="col"><section class="card"><div class="hint">${esc(a.name)} · ${a.on?t("đang chạy","running"):"offline "+ago(a.ago)}${a.on&&!a.got?t(" · đang chờ script nhận cài đặt"," · waiting for the script to apply settings"):""}</div><div class="stat">${esc(c.flags.AutoV4?(tx(s)||t("Chưa có trạng thái","No status yet")):t("Đang dừng","Stopped"))}</div>${s.note?`<div class="hint" style="margin:6px 0 0">${esc((lang==="en"&&s.noteEn)||s.note)}</div>`:""}
+<div class="nums">${n(t("Tộc","Race"),s.race||"?")}${n("Gear",(s.gear||0)+"/5")}${n("Fragments",kf(s.frag))}${n("Beli",kf(s.beli))}${n("Level",s.lv||0)}${n("Sea",s.sea||"?")}${n("FPS",s.fps||0)}${n("Ping",(s.ping||0)+"ms")}</div>
+<div class="acts"><button class="btn ${c.flags.AutoV4?"red":"fill"}" data-k="run">${c.flags.AutoV4?t("Dừng","Stop"):t("Chạy","Run")}</button><button class="btn" data-c="moon">${t("Tìm server rằm","Find full moon")}</button><button class="btn" data-c="hop">${t("Đổi server","Hop server")}</button><button class="btn" data-c="rejoin">${t("Vào lại game","Rejoin")}</button><button class="btn" style="grid-column:1/-1" data-k="exp">${t("Xuất config","Export config")}</button></div></section>
+<section class="card"><h2>${t("Thứ tự up V4","V4 race order")}</h2><div class="hint">${t('Kéo hoặc bấm mũi tên. Làm xong tộc này mới sang tộc kế. Tộc đã up từ trước thì bấm "Xong" để bỏ qua.','Drag or use the arrows. Each race is finished before the next starts. Press "Done" to skip a race you already finished.')}</div><div id="races">
+${c.order.map((r,i)=>{const off=c.off.includes(r),d=dn.includes(r),now=s.race===r;if(!off)no++;return`<div class="race ${off?"off":""} ${d?"done":now?"now":""}" data-r="${r}"><button class="grip" aria-label="${t("Kéo","Drag")} ${r}" tabindex="-1">≡</button><span class="no">${off?"–":no}</span><span class="rn">${RN()[r]}<small>${off?t("Không làm","Skipped"):d?t("Đã đủ 5/5","Done 5/5"):now?t("Đang làm ","Working ")+(s.gear||0)+"/5":s.next===r?t("Kế tiếp","Next"):""}</small></span><button class="chk" data-k="d${r}" data-done="${d?0:1}">${d?t("Bỏ","Undo"):t("Xong","Done")}</button><button class="sm" data-k="u${r}" data-mv="-1" aria-label="${t("Đưa lên","Move up")} ${r}" ${i?"":"disabled"}>▲</button><button class="sm" data-k="w${r}" data-mv="1" aria-label="${t("Đưa xuống","Move down")} ${r}" ${i<5?"":"disabled"}>▼</button><button class="tg" role="switch" aria-checked="${!off}" data-k="o${r}" data-off="1" aria-label="${t("Làm tộc","Include")} ${r}"></button></div>`}).join("")}</div>
+<button class="btn" style="width:100%;margin-top:12px" data-c="race">${t("Đổi ngay sang tộc đầu tiên chưa xong","Switch to the first unfinished race now")}</button></section></div>
+<div class="col"><section class="card">${A.length>1?`<button class="sw" role="switch" aria-checked="${all}" data-k="all"><span>${t("Chỉnh tất cả "+A.length+" acc cùng lúc","Edit all "+A.length+" accounts together")}<small>${t("Trừ vai trò chính / phụ và đánh dấu tộc xong","Except the main / support role and done marks")}</small></span><i></i></button>`:""}<div class="f" style="${A.length>1?"":"border:0"}"><span>${t("Vai trò của","Role of")} ${esc(a.name)}</span></div><div class="seg" style="--c:2"><button data-role="main" aria-pressed="${c.role!=="support"}">${t("Acc chính","Main")}</button><button data-role="support" aria-pressed="${c.role==="support"}">${t("Acc phụ","Support")}</button></div><div class="hint" style="margin:0">${t("Acc phụ đi theo server acc chính và nhường thắng PvP. Thứ tự tộc chỉ áp dụng cho acc chính.","Supports follow the main account and let it win the PvP. Race order applies to the main account only.")}</div></section>
+<section class="card"><h2>${t("Đồ hoạ","Graphics")}</h2><div class="hint">${GH()[c.gfx]}</div><div class="seg" style="--c:2">${GF().map((g,i)=>`<button data-g="${i}" aria-pressed="${c.gfx===i}" style="${i>1?"border-top:1px solid var(--line2);":""}${i%2?"":"border-left:0"}">${g}</button>`).join("")}</div>
+<label class="f">${t("Giới hạn FPS","FPS limit")}<select data-n="fps">${[...new Set([15,20,30,45,60,120,240,c.fps])].sort((x,y)=>x-y).map(v=>`<option ${v===c.fps?"selected":""}>${v}</option>`).join("")}</select></label><label class="f">${t("Chờ trước khi đổi server","Wait before hopping")}<select data-n="hopDelay">${[...new Set([0,3,5,10,20,30,60,c.hopDelay])].sort((x,y)=>x-y).map(v=>`<option value="${v}" ${v===c.hopDelay?"selected":""}>${v} ${t("giây","s")}</option>`).join("")}</select></label></section>
+<section class="card"><h2>${t("Chức năng","Features")}</h2>${FL().map(f=>sw(f[0],f[1],f[2],c.flags[f[0]])).join("")}</section>${a.on?"":`<button class="btn red" data-k="rm">${t("Xoá acc này khỏi web","Remove this account from the web")}</button>`}</div></div>`;
  if(h===last)return;if(act&&act.tagName==="SELECT"&&busy===0&&D.contains(act)&&last)return;last=h;D.innerHTML=h;if(fk){const e=D.querySelector(`[data-k="${fk}"],[data-f="${fk}"]`);if(e)e.focus({preventScroll:true})}}
-$("#login").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button"),k=$("#key").value.trim();$("#lerr").textContent="";if(!k)return $("#lerr").textContent="Nhập key trước đã";b.disabled=true;try{tok=(await api("/login",{key:k})).tok;try{localStorage.setItem("lrc",tok)}catch(e){}$("#key").value="";await enter()}catch(x){$("#lerr").textContent=x.message==="Failed to fetch"?"Không kết nối được máy chủ":x.message}b.disabled=false};
+$("#login").onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector("button"),k=$("#key").value.trim();$("#lerr").textContent="";if(!k)return $("#lerr").textContent=t("Nhập key trước đã","Enter your key first");b.disabled=true;try{tok=(await api("/login",{key:k})).tok;try{localStorage.setItem("lrc",tok)}catch(e){}$("#key").value="";await enter()}catch(x){$("#lerr").textContent=x.message==="Failed to fetch"?t("Không kết nối được máy chủ","Cannot reach the server"):x.message}b.disabled=false};
 $("#out").onclick=()=>{api("/logout").catch(()=>{});leave()};
 $("#accs").onclick=e=>{const b=e.target.closest("[data-u]");if(b){cur=b.dataset.u;last="";draw()}};
 $("#detail").onclick=e=>{const b=e.target.closest("button");if(!b)return;const c=me().cfg,d=b.dataset,row=b.closest("[data-r]"),r=row&&row.dataset.r;
- if(d.f)push({flags:{[d.f]:!c.flags[d.f]}});else if(d.c)cmd(d.c);else if(d.k==="run")push({flags:{AutoV4:!c.flags.AutoV4}});else if(d.k==="all"){all=!all;draw()}
+ if(d.f)push({flags:{[d.f]:!c.flags[d.f]}});else if(d.c)cmd(d.c);else if(d.k==="exp")exp();else if(d.k==="run")push({flags:{AutoV4:!c.flags.AutoV4}});else if(d.k==="all"){all=!all;draw()}
  else if(d.k==="rm")api("/remove",{uids:[cur]}).then(x=>take(x.accts)).catch(x=>bar(x.message,"bad"));
  else if(d.role)push({role:d.role});else if(d.g)push({gfx:+d.g});else if(d.done)cmd(+d.done?"done":"undone",r);
  else if(d.off)push({off:c.off.includes(r)?c.off.filter(x=>x!==r):c.off.concat(r)});
@@ -329,7 +336,33 @@ $("#detail").addEventListener("pointerdown",e=>{const g=e.target.closest(".grip"
  const mv=v=>{const q=[...box.children].filter(x=>x!==row),n=q.find(x=>{const b=x.getBoundingClientRect();return v.clientY<b.top+b.height/2});if(n?row.nextSibling!==n:box.lastChild!==row)box.insertBefore(row,n||null)};
  const up=v=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);removeEventListener("pointercancel",up);dragging=false;row.classList.remove("drag");const o=[...box.children].map(x=>x.dataset.r);last="";if(v.type==="pointerup"&&o.join()!==me().cfg.order.join())push({order:o});else draw()};
  addEventListener("pointermove",mv);addEventListener("pointerup",up);addEventListener("pointercancel",up)});
-if(tok)enter();
+const LD="https://raw.githubusercontent.com/kairvip903/Autoracev4Lucious/main/KaitunRaceV4";
+function exp(){const a=me(),c=a.cfg,q=l=>"{"+l.map(x=>JSON.stringify(x)).join(", ")+"}",by=r=>A.filter(x=>(x.cfg.role==="support")===(r==="support")).map(x=>x.name);
+ $("#dx").value=`-- Lucious Kaitun Race V4 · ${a.name}
+getgenv().LH_Key = "" -- ${t("dán key của bạn","paste your key")}
+
+getgenv().KaitunV4 = {
+    Main = ${q(by("main"))},
+    Support = ${q(by("support"))},
+    RaceOrder = ${q(c.order.filter(r=>!c.off.includes(r)))},
+    Gfx = ${c.gfx}, -- ${GF().map((g,i)=>i+" "+g).join(" · ")}
+    FPS = ${c.fps},
+    HopDelay = ${c.hopDelay},
+    Flags = {
+${["AutoV4",...FL().map(f=>f[0])].map(k=>"        "+k+" = "+!!c.flags[k]+",").join("\n")}
+    },
+}
+
+loadstring(game:HttpGet("${LD}"))()
+`;$("#dt").textContent=t("Config của ","Config for ")+a.name;$("#dh").textContent=t("Dán vào executor. Acc nào đã có cài đặt trên web thì web được ưu tiên.","Paste it into your executor. If the web already has settings for an account, the web wins.");
+ $("#dc").textContent="Copy";$("#dd").textContent=t("Tải file","Download");$("#dq").textContent=t("Đóng","Close");$("#dlg").showModal();$("#dx").scrollTop=0}
+$("#dq").onclick=()=>$("#dlg").close();$("#dlg").onclick=e=>{if(e.target===$("#dlg"))$("#dlg").close()};
+$("#dc").onclick=async()=>{const x=$("#dx");let ok=false;try{await navigator.clipboard.writeText(x.value);ok=true}catch(e){x.focus();x.select();x.setSelectionRange(0,x.value.length);try{ok=document.execCommand("copy")}catch(e){}}
+ $("#dc").textContent=ok?t("Đã copy","Copied"):t("Giữ để copy","Hold to copy");if(ok)setTimeout(()=>$("#dc").textContent="Copy",1500)};
+$("#dd").onclick=()=>{const u=URL.createObjectURL(new Blob([$("#dx").value],{type:"text/plain"})),a=document.createElement("a");a.href=u;a.download="KaitunV4_"+me().name+".lua";a.click();setTimeout(()=>URL.revokeObjectURL(u),5000)};
+function paint(){document.documentElement.lang=lang;document.title=t("Lucious · Điều khiển Race V4","Lucious · Race V4 control");$("#lang").textContent=t("EN","VI");$("#lang").setAttribute("aria-label",t("Switch to English","Chuyển sang tiếng Việt"));$("#out").textContent=t("Đăng xuất","Sign out");$("#lh").textContent=t("Điều khiển script từ web","Control the script from the web");$("#lp").textContent=t("Nhập đúng key đang dùng trong script. Phải chạy script trước ít nhất một lần.","Enter the key you use in the script. Run the script at least once first.");$("#lb").textContent=t("Vào","Sign in");$("#lerr").textContent="";last="";if(tok&&A.length)draw()}
+$("#lang").onclick=()=>{lang=lang==="en"?"vi":"en";try{localStorage.setItem("lrl",lang)}catch(e){}bar();paint()};
+paint();if(tok)enter();
 </script></body></html>
 LUCIOUS_EOF
 "$NODE" --check "$D/server.js"
