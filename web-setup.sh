@@ -60,6 +60,9 @@ function cleanCfg(c, base) {
   c = c && typeof c === "object" ? c : {};
   const o = Object.assign({ role: "main", order: RACES.slice(0, 4).concat(["Ghoul", "Cyborg"]), off: [], flags: {}, gfx: 2, fps: 60, hopDelay: 3 }, base);
   o.flags = Object.assign({}, o.flags);
+  // màu Gear chính mỗi tộc: red / blue = khách tự chọn, không có = để script chọn
+  o.gears = Object.assign({}, o.gears);
+  if (c.gears && typeof c.gears === "object") for (const r of RACES) { const g = c.gears[r]; if (g === "red" || g === "blue") o.gears[r] = g; else if (g === "auto") delete o.gears[r]; }
   if (c.role === "main" || c.role === "support") o.role = c.role;
   if (Array.isArray(c.order)) {
     const l = [...new Set(c.order.filter(r => RACES.includes(r)))];
@@ -88,6 +91,24 @@ async function verifyKey(b) {
   const d = await r.json();
   return d && d.ok === true ? "ok" : "bad";
 }
+const MOVED = "Key đã đổi. Đăng nhập lại bằng key mới đang dán trong script";
+// Khách đổi key: acc (cùng máy + cùng acc) đã chạy bằng key mới thì gỡ khỏi phòng của key cũ
+function leaveOld(room, uid, own) {
+  for (const k in db.rooms) {
+    if (k === room) continue;
+    const a = db.rooms[k].accts, x = Object.prototype.hasOwnProperty.call(a, uid) && a[uid];
+    if (x && x.own === own) { delete a[uid]; db.rooms[k].moved = now(); dirty = true; }
+  }
+}
+// Phòng cũ chỉ tính là đã đổi key khi không còn acc nào đang chạy bằng key đó
+const isMoved = R => !!R.moved && !Object.values(R.accts).some(a => now() - (a.seen || 0) < 120e3);
+// Dọn 1 lần lúc khởi động: các phòng bị bỏ lại từ trước bản này, giữ acc ở phòng chạy gần nhất
+{
+  const best = new Map();
+  const each = f => { for (const k in db.rooms) for (const u of Object.keys(db.rooms[k].accts)) f(k, u, db.rooms[k].accts[u]); };
+  each((k, u, a) => { const o = best.get(a.own + u); if (!o || (a.seen || 0) > o.seen) best.set(a.own + u, { k, seen: a.seen || 0 }); });
+  each((k, u, a) => { if (best.get(a.own + u).k !== k) { delete db.rooms[k].accts[u]; db.rooms[k].moved = now(); dirty = true; } });
+}
 const pending = new Map();
 async function sync(b, ip) {
   let s = typeof b.tok === "string" && accTok.get(b.tok);
@@ -110,6 +131,7 @@ async function sync(b, ip) {
       A = R.accts[uid] = { own, name: user, rev: now(), cfg: cleanCfg(old ? null : b.cur, old ? old.cfg : null), cmds: [], n: 0 };
     }
     A.name = user;
+    leaveOld(room, uid, own);
     s = { room, uid, exp: now() + REVERIFY };
     for (const [t, x] of accTok) if (x.room === room && x.uid === uid) accTok.delete(t);
     b.tok = rid();
@@ -118,7 +140,7 @@ async function sync(b, ip) {
   const R = db.rooms[s.room], A = R && R.accts[s.uid];
   if (!A || now() > s.exp) { accTok.delete(b.tok); return [401, { err: "tok" }]; }
   const t = now();
-  R.at = t; A.seen = t; A.job = str(b.job, 40); A.place = str(b.place, 20); A.st = cleanSt(b.st); A.ack = num(b.rev, 0, 1e15, 0); dirty = true;
+  R.at = t; delete R.moved; A.seen = t; A.job = str(b.job, 40); A.place = str(b.place, 20); A.st = cleanSt(b.st); A.ack = num(b.rev, 0, 1e15, 0); dirty = true;
   const cmds = A.cmds.filter(c => t - c.at < 120e3);
   A.cmds = []; // giao đúng 1 lần: lệnh hop không được lặp lại sau khi sang server mới
   const team = [];
@@ -140,12 +162,14 @@ function web(p, b, ip, tok) {
     if (limit("l" + ip, 12, 60e3)) return [429, { err: "Thử quá nhiều lần, chờ 1 phút" }];
     const room = sha(str(b.key, 200).trim());
     if (!db.rooms[room]) return [404, { err: "Chưa thấy key này. Chạy script bằng key này trước, chờ khoảng 15 giây rồi đăng nhập lại" }];
+    if (isMoved(db.rooms[room])) return [404, { err: MOVED }];
     const t = rid();
     webTok.set(t, { room, exp: now() + 7 * 86400e3 });
     return [200, { tok: t }];
   }
   const w = webTok.get(tok), R = w && now() < w.exp && db.rooms[w.room];
   if (!R) return [401, { err: "Phiên hết hạn, đăng nhập lại" }];
+  if (p !== "/logout" && isMoved(R)) { webTok.delete(tok); return [401, { err: MOVED }]; }
   if (limit("w" + tok, 240, 60e3)) return [429, { err: "Thao tác quá nhanh" }];
   if (p === "/logout") { webTok.delete(tok); return [200, {}]; }
   if (p === "/state") return [200, { accts: view(R) }];
@@ -267,6 +291,7 @@ h2{font-size:16px;margin-bottom:4px}.hint{font-size:13px;color:var(--dim);margin
 .seg button{min-height:46px;font-size:13.5px;padding:4px 6px;line-height:1.25;border-left:1px solid var(--line2);color:#c2c2c6}
 .seg button:first-child{border-left:0}.seg button[aria-pressed=true]{background:var(--ac);color:#000;font-weight:600}
 .f{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-top:1px solid var(--line)}
+.gs{flex-wrap:nowrap}.gs .rn{flex:0 1 auto;min-width:0}.gs select{min-width:0;flex:0 1 230px;width:230px;text-overflow:ellipsis}.gd{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:9px}.gd.red{background:#ff5f57}.gd.blue{background:#4c9dff}
 .f select{height:40px;border-radius:9px;border:1px solid var(--line2);background:#121214;padding:0 10px}
 .empty{color:var(--dim);padding:30px 0}
 .bar{position:fixed;left:0;right:0;bottom:0;padding:11px 16px calc(11px + env(safe-area-inset-bottom));background:#0a0a0b;border-top:1px solid var(--line2);font-size:14px;color:var(--dim);display:flex;gap:12px;align-items:center;justify-content:center}
@@ -284,9 +309,10 @@ h2{font-size:16px;margin-bottom:4px}.hint{font-size:13px;color:var(--dim);margin
 "use strict";
 const $=s=>document.querySelector(s);let lang=(navigator.language||"vi").slice(0,2)==="vi"?"vi":"en";try{lang=localStorage.getItem("lrl")||lang}catch(e){}
 const t=(v,e)=>lang==="en"?e:v,RN=()=>({Human:"Human",Mink:"Mink <u>("+t("Thỏ","Rabbit")+")</u>",Fishman:"Fishman <u>("+t("Cá","Shark")+")</u>",Skypiea:"Skypiea <u>("+t("Thiên thần","Angel")+")</u>",Ghoul:"Ghoul",Cyborg:"Cyborg"});
-const ER={"Thử quá nhiều lần, chờ 1 phút":"Too many tries, wait a minute","Chưa thấy key này. Chạy script bằng key này trước, chờ khoảng 15 giây rồi đăng nhập lại":"This key has not been seen yet. Run the script with it first, wait about 15 seconds, then sign in again","Phiên hết hạn, đăng nhập lại":"Session expired, sign in again","Thao tác quá nhanh":"Too many changes, slow down","Chưa chọn acc":"No account selected"},er=m=>t(m,ER[m]||m);
+const ER={"Key đã đổi. Đăng nhập lại bằng key mới đang dán trong script":"Your key has changed. Sign in again with the new key used in your script","Thử quá nhiều lần, chờ 1 phút":"Too many tries, wait a minute","Chưa thấy key này. Chạy script bằng key này trước, chờ khoảng 15 giây rồi đăng nhập lại":"This key has not been seen yet. Run the script with it first, wait about 15 seconds, then sign in again","Phiên hết hạn, đăng nhập lại":"Session expired, sign in again","Thao tác quá nhanh":"Too many changes, slow down","Chưa chọn acc":"No account selected"},er=m=>t(m,ER[m]||m);
 const FL=()=>[["UpgradeV3",t("Tự lên V2, V3","Upgrade to V2, V3")],["PullLever",t("Tự gạt cần","Pull the lever"),t("Lấy Blue Gear rồi gạt cần Temple of Time","Gets the Blue Gear, then pulls the Temple of Time lever")],["FinishTrain",t("Tự luyện tập","Finish training")],["AutoTrial",t("Tự vào Trial","Enter Trials")],["WinPvP",t("Tự thắng PvP sau Trial","Win the PvP after Trials")],["BuyGear",t("Tự mua Gear","Buy Gears")],["AutoGear",t("Tự lắp Gear","Equip Gears")],["StackTrain",t("Gộp luyện tập với Trial","Combine training with Trials")],["TurnRace",t("Tự bật tộc V3 / V4","Activate race V3 / V4")],["AutoRace",t("Tự đổi tộc theo thứ tự","Change race in order"),t("Quay tộc tốn 3.000 Fragments mỗi lần","Each reroll costs 3,000 Fragments")],["AutoRaid",t("Raid khi thiếu Fragments","Raid when short of Fragments")],["HopTrial",t("Đổi server khi Trial / gạt cần","Hop servers for Trials / lever")],["HopMoon",t("Đổi server tìm rằm","Hop servers for full moon")]];
 const GF=()=>[t("Giữ nguyên","Unchanged"),t("Tắt hiệu ứng","No effects"),t("Chỉ còn nhân vật","Characters only"),t("Tắt hình","Screen off")],GH=()=>[t("Không đụng vào đồ hoạ.","Graphics are left alone."),t("Tắt ánh sáng, bóng, hạt, vệt chiêu.","Turns off lights, shadows, particles and trails."),t("Ẩn cả map và hiệu ứng, chỉ thấy người chơi và quái.","Hides the map and effects. Only players and enemies stay visible."),t("Ngừng vẽ 3D, màn hình trắng hoặc đen. Nhẹ nhất khi treo máy.","Stops drawing 3D, so the screen goes blank. Lightest option for AFK.")];
+const GR={Human:["blue","Limit Break","Psycho"],Mink:["blue","Whirlwind","Lightning Cloak"],Fishman:["red","Whirlpool","Leviathan's Armor"],Skypiea:["blue","King's Rule","Prince of the Skies"],Ghoul:["red","Domain Expansion","Blood Siphon"],Cyborg:["red","Aftershock","Energy Control"]},gn=(r,g)=>(g==="blue"?t("Xanh","Blue"):t("Đỏ","Red"))+" · "+GR[r][g==="blue"?1:2];
 let tok="",A=[],cur=null,all=false,busy=0,timer,poll,dragging=false,last="";
 try{tok=localStorage.getItem("lrc")||""}catch(e){}
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -294,14 +320,14 @@ const kf=n=>n>=1e9?(n/1e9).toFixed(1)+"B":n>=1e6?(n/1e6).toFixed(1)+"M":n>=1e4?(
 const ago=s=>s<60?s+t(" giây","s"):s<3600?Math.floor(s/60)+t(" phút"," min"):s<86400?Math.floor(s/3600)+t(" giờ"," h"):Math.floor(s/86400)+t(" ngày"," d");
 function bar(m,c){const b=$("#bar");b.hidden=!m;b.textContent=m||"";b.className="bar "+(c||"")}
 async function api(p,b){const r=await fetch(p,{method:"POST",headers:{"Content-Type":"application/json","x-tok":tok},body:JSON.stringify(b||{})});const d=await r.json().catch(()=>({}));
- if(r.status===401&&p!=="/login"){leave();throw Error(er(d.err))}if(!r.ok)throw Error(d.err?er(d.err):t("Lỗi ","Error ")+r.status);return d}
+ if(r.status===401&&p!=="/login"){leave();$("#lerr").textContent=er(d.err);throw Error(er(d.err))}if(!r.ok)throw Error(d.err?er(d.err):t("Lỗi ","Error ")+r.status);return d}
 function leave(){tok="";try{localStorage.removeItem("lrc")}catch(e){}clearInterval(poll);A=[];cur=null;last="";$("#app").hidden=$("#out").hidden=true;$("#login").hidden=false;bar()}
 async function enter(){$("#login").hidden=true;$("#app").hidden=$("#out").hidden=false;await load();clearInterval(poll);if(tok)poll=setInterval(()=>{if(!document.hidden)load()},3000)}
 async function load(){if(busy||dragging)return;const n=++seq;try{const d=await api("/state");if(n===seq&&!busy&&!dragging)take(d.accts);if($("#bar").classList.contains("bad"))bar()}catch(e){if(tok)bar(t("Mất kết nối web, đang thử lại","Connection lost, retrying"),"bad")}}
 let seq=0;
 function take(l){A=l;if(!A.find(a=>a.uid===cur))cur=A[0]?A[0].uid:null;draw()}
 const tx=s=>(lang==="en"&&s.textEn)||s.text||"",me=()=>A.find(a=>a.uid===cur),ids=()=>all?A.map(a=>a.uid):[cur];
-function push(patch){const a=me();if(!a)return;const own="role"in patch;for(const u of own?[cur]:ids()){const x=A.find(z=>z.uid===u);Object.assign(x.cfg,patch,patch.flags?{flags:Object.assign({},x.cfg.flags,patch.flags)}:{})}
+function push(patch){const a=me();if(!a)return;const own="role"in patch;for(const u of own?[cur]:ids()){const x=A.find(z=>z.uid===u);Object.assign(x.cfg,patch,patch.flags?{flags:Object.assign({},x.cfg.flags,patch.flags)}:{},patch.gears?{gears:Object.assign({},x.cfg.gears,patch.gears)}:{})}
  busy++;seq++;draw();bar(t("Đang lưu…","Saving…"));const u=own?[cur]:ids();
  api("/cfg",{uids:u,cfg:patch}).then(d=>{busy--;if(!busy)take(d.accts);bar(u.length>1?t("Đã lưu cho "+u.length+" acc","Saved for "+u.length+" accounts"):t("Đã lưu","Saved"),"ok");clearTimeout(timer);timer=setTimeout(bar,2500)}).catch(e=>{busy--;if(tok){bar(t("Chưa lưu được: ","Not saved: ")+e.message,"bad");load()}})}
 function cmd(type,race){busy++;seq++;api("/cmd",{uids:race?[cur]:ids(),type,race}).then(d=>{busy--;take(d.accts);const a=me();bar(a&&!a.on?t("Acc đang offline, lệnh hết hạn sau 2 phút","Account is offline, the command expires in 2 minutes"):t("Đã gửi lệnh, script nhận trong khoảng 8 giây","Sent, the script picks it up within about 8 seconds"),"ok");clearTimeout(timer);timer=setTimeout(bar,3500)}).catch(e=>{busy--;if(tok)bar(e.message,"bad")})}
@@ -316,7 +342,8 @@ function draw(){
 <div class="acts"><button class="btn ${c.flags.AutoV4?"red":"fill"}" data-k="run">${c.flags.AutoV4?t("Dừng","Stop"):t("Chạy","Run")}</button><button class="btn" data-c="moon">${t("Tìm server rằm","Find full moon")}</button><button class="btn" data-c="hop">${t("Đổi server","Hop server")}</button><button class="btn" data-c="rejoin">${t("Vào lại game","Rejoin")}</button><button class="btn" style="grid-column:1/-1" data-k="exp">${t("Xuất config","Export config")}</button></div></section>
 <section class="card"><h2>${t("Thứ tự up V4","V4 race order")}</h2><div class="hint">${t('Kéo hoặc bấm mũi tên. Làm xong tộc này mới sang tộc kế. Tộc đã up từ trước thì bấm "Xong" để bỏ qua.','Drag or use the arrows. Each race is finished before the next starts. Press "Done" to skip a race you already finished.')}</div><div id="races">
 ${c.order.map((r,i)=>{const off=c.off.includes(r),d=dn.includes(r),now=s.race===r;if(!off)no++;return`<div class="race ${off?"off":""} ${d?"done":now?"now":""}" data-r="${r}"><button class="grip" aria-label="${t("Kéo","Drag")} ${r}" tabindex="-1">≡</button><span class="no">${off?"–":no}</span><span class="rn">${RN()[r]}<small>${off?t("Không làm","Skipped"):d?t("Đã đủ 5/5","Done 5/5"):now?t("Đang làm ","Working ")+(s.gear||0)+"/5":s.next===r?t("Kế tiếp","Next"):""}</small></span><button class="chk" data-k="d${r}" data-done="${d?0:1}">${d?t("Bỏ","Undo"):t("Xong","Done")}</button><button class="sm" data-k="u${r}" data-mv="-1" aria-label="${t("Đưa lên","Move up")} ${r}" ${i?"":"disabled"}>▲</button><button class="sm" data-k="w${r}" data-mv="1" aria-label="${t("Đưa xuống","Move down")} ${r}" ${i<5?"":"disabled"}>▼</button><button class="tg" role="switch" aria-checked="${!off}" data-k="o${r}" data-off="1" aria-label="${t("Làm tộc","Include")} ${r}"></button></div>`}).join("")}</div>
-<button class="btn" style="width:100%;margin-top:12px" data-c="race">${t("Đổi ngay sang tộc đầu tiên chưa xong","Switch to the first unfinished race now")}</button></section></div>
+<button class="btn" style="width:100%;margin-top:12px" data-c="race">${t("Đổi ngay sang tộc đầu tiên chưa xong","Switch to the first unfinished race now")}</button></section>
+<section class="card"><h2>${t("Gear từng tộc","Gears per race")}</h2><div class="hint">${t("Màu chọn được 2 Gear (Tier 2), màu còn lại 1 Gear. Để mặc định thì script tự chọn.","The color you pick gets 2 Gears (Tier 2), the other gets 1. Leave it on default and the script picks.")}</div>${c.order.map(r=>{const g=(c.gears||{})[r],v=g==="red"||g==="blue"?g:"auto";return`<label class="f gs"><span class="rn"><i class="gd ${v==="auto"?GR[r][0]:v}"></i>${RN()[r]}</span><select data-gear="${r}">${["auto","blue","red"].map(k=>`<option value="${k}" ${k===v?"selected":""}>${k==="auto"?t("Mặc định","Default")+" ("+gn(r,GR[r][0])+")":gn(r,k)}</option>`).join("")}</select></label>`}).join("")}<div class="hint" style="margin:10px 0 0">${t('Gear đã lắp đủ mà khác màu bạn chọn thì script tới Ancient Clock đổi lại, việc này có thể tốn Fragments. Tộc đã đủ 5/5 và đã sang tộc khác thì không quay lại đổi.','If the Gears are already full and differ from your pick, the script goes to the Ancient Clock to swap one, which may cost Fragments. It does not go back to a race it already finished and left.')}</div></section></div>
 <div class="col"><section class="card">${A.length>1?`<button class="sw" role="switch" aria-checked="${all}" data-k="all"><span>${t("Chỉnh tất cả "+A.length+" acc cùng lúc","Edit all "+A.length+" accounts together")}<small>${t("Trừ vai trò chính / phụ và đánh dấu tộc xong","Except the main / support role and done marks")}</small></span><i></i></button>`:""}<div class="f" style="${A.length>1?"":"border:0"}"><span>${t("Vai trò của","Role of")} ${esc(a.name)}</span></div><div class="seg" style="--c:2"><button data-role="main" aria-pressed="${c.role!=="support"}">${t("Acc chính","Main")}</button><button data-role="support" aria-pressed="${c.role==="support"}">${t("Acc phụ","Support")}</button></div><div class="hint" style="margin:0">${t("Acc phụ đi theo server acc chính và nhường thắng PvP. Thứ tự tộc chỉ áp dụng cho acc chính.","Supports follow the main account and let it win the PvP. Race order applies to the main account only.")}</div></section>
 <section class="card"><h2>${t("Đồ hoạ","Graphics")}</h2><div class="hint">${GH()[c.gfx]}</div><div class="seg" style="--c:2">${GF().map((g,i)=>`<button data-g="${i}" aria-pressed="${c.gfx===i}" style="${i>1?"border-top:1px solid var(--line2);":""}${i%2?"":"border-left:0"}">${g}</button>`).join("")}</div>
 <label class="f">${t("Giới hạn FPS","FPS limit")}<select data-n="fps">${[...new Set([15,20,30,45,60,120,240,c.fps])].sort((x,y)=>x-y).map(v=>`<option ${v===c.fps?"selected":""}>${v}</option>`).join("")}</select></label><label class="f">${t("Chờ trước khi đổi server","Wait before hopping")}<select data-n="hopDelay">${[...new Set([0,3,5,10,20,30,60,c.hopDelay])].sort((x,y)=>x-y).map(v=>`<option value="${v}" ${v===c.hopDelay?"selected":""}>${v} ${t("giây","s")}</option>`).join("")}</select></label></section>
@@ -331,7 +358,7 @@ $("#detail").onclick=e=>{const b=e.target.closest("button");if(!b)return;const c
  else if(d.role)push({role:d.role});else if(d.g)push({gfx:+d.g});else if(d.done)cmd(+d.done?"done":"undone",r);
  else if(d.off)push({off:c.off.includes(r)?c.off.filter(x=>x!==r):c.off.concat(r)});
  else if(d.mv){const o=c.order.slice(),i=o.indexOf(r),j=i+ +d.mv;if(o[j]){[o[i],o[j]]=[o[j],o[i]];push({order:o})}}};
-$("#detail").onchange=e=>{const n=e.target.dataset.n;if(n){const v=+e.target.value;e.target.blur();push({[n]:v})}};
+$("#detail").onchange=e=>{const gr=e.target.dataset.gear;if(gr){const v=e.target.value;e.target.blur();push({gears:{[gr]:v}});return}const n=e.target.dataset.n;if(n){const v=+e.target.value;e.target.blur();push({[n]:v})}};
 $("#detail").addEventListener("pointerdown",e=>{const g=e.target.closest(".grip");if(!g)return;e.preventDefault();const row=g.closest(".race"),box=row.parentNode;dragging=true;row.classList.add("drag");
  const mv=v=>{const q=[...box.children].filter(x=>x!==row),n=q.find(x=>{const b=x.getBoundingClientRect();return v.clientY<b.top+b.height/2});if(n?row.nextSibling!==n:box.lastChild!==row)box.insertBefore(row,n||null)};
  const up=v=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);removeEventListener("pointercancel",up);dragging=false;row.classList.remove("drag");const o=[...box.children].map(x=>x.dataset.r);last="";if(v.type==="pointerup"&&o.join()!==me().cfg.order.join())push({order:o});else draw()};
@@ -345,6 +372,7 @@ getgenv().KaitunV4 = {
     Main = ${q(by("main"))},
     Support = ${q(by("support"))},
     RaceOrder = ${q(c.order.filter(r=>!c.off.includes(r)))},
+    Gears = {${c.order.filter(r=>/^(red|blue)$/.test((c.gears||{})[r])).map(r=>r+' = "'+c.gears[r]+'"').join(", ")}}, -- ${t("tộc không ghi = mặc định","races left out use the default")}
     Gfx = ${c.gfx}, -- ${GF().map((g,i)=>i+" "+g).join(" · ")}
     FPS = ${c.fps},
     HopDelay = ${c.hopDelay},
